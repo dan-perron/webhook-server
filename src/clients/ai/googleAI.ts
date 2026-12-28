@@ -18,10 +18,6 @@ import { aiLogger } from '../../utils/logging/index.js';
 export class GoogleAI implements AIClient {
   genAI = new GoogleGenerativeAI(config.get('googleai.key'));
 
-  model = this.genAI.getGenerativeModel({
-    model: config.get('googleai.model'),
-  });
-
   getSafetySettings() {
     return [
       {
@@ -65,15 +61,46 @@ export class GoogleAI implements AIClient {
     );
     aiLogger.debug('Google AI chat request', { messages });
     const lastMessage = messages.pop();
-    const chat = await this.model.startChat({
-      history: messages,
+    const model: string = config.get('googleai.model');
+    const fallbackModel: string = config.get('googleai.fallbackModel');
+    try {
+      return await this.send(model, messages, lastMessage.parts);
+    } catch (error) {
+      if (!fallbackModel || fallbackModel === model) throw error;
+      aiLogger.warn('Google AI model failed, trying the fallback', {
+        model,
+        fallbackModel,
+        error: error.message,
+      });
+      return this.send(fallbackModel, messages, lastMessage.parts);
+    }
+  }
+
+  private async send(model: string, history, text: string): Promise<string> {
+    const timeoutMs: number = config.get('googleai.timeoutMs');
+    const chat = this.genAI.getGenerativeModel({ model }).startChat({
+      // The SDK appends to the array it is given.
+      history: [...history],
       generationConfig: {},
       safetySettings: this.getSafetySettings(),
     });
-    const result = await chat.sendMessage(lastMessage.parts);
-    const response = await result.response;
-    aiLogger.debug('Google AI chat response', { response });
-    return response.text();
+
+    // An overloaded model can hang instead of returning an error.
+    let timer: NodeJS.Timeout;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`${model} timed out after ${timeoutMs}ms`)),
+        timeoutMs
+      );
+    });
+    try {
+      const result = await Promise.race([chat.sendMessage(text), timeout]);
+      const response = await result.response;
+      aiLogger.debug('Google AI chat response', { model, response });
+      return response.text();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   cabinChat({ input }) {

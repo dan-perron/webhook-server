@@ -58,13 +58,16 @@ async function unhandledRefs(
 ): Promise<BlueskyPostRef[]> {
   const inThread = message.thread_ts && message.thread_ts !== message.ts;
 
+  // replies always leads with the thread parent, so pin both bounds to this
+  // reply's ts; with only `latest`, a long thread returns its earliest replies.
   const result = inThread
     ? await client.conversations.replies({
         channel: message.channel,
         ts: message.thread_ts,
+        oldest: message.ts,
         latest: message.ts,
         inclusive: true,
-        limit: 1,
+        limit: 2,
       })
     : await client.conversations.history({
         channel: message.channel,
@@ -141,11 +144,14 @@ async function attachVideos(
 app.message(async ({ message, client }) => {
   if (!isConfigured()) return;
 
-  // Only plain user messages. This also skips the message_changed event Slack
-  // fires when its own unfurler attaches a preview, which would otherwise
-  // bounce straight back into this handler.
+  // Only plain user messages, plus thread replies also sent to the channel
+  // (thread_broadcast), which are user messages too. This skips the
+  // message_changed event Slack fires when its own unfurler attaches a
+  // preview, which would otherwise bounce straight back into this handler.
   const event = message as unknown as PlainMessage;
-  if (event.subtype !== undefined || event.bot_id) return;
+  const isUserMessage =
+    event.subtype === undefined || event.subtype === 'thread_broadcast';
+  if (!isUserMessage || event.bot_id) return;
 
   const refs = extractPostRefs(event.text ?? '');
   if (refs.length === 0) return;
@@ -186,8 +192,11 @@ app.message(async ({ message, client }) => {
       const send = (attachment: ReturnType<typeof buildPostAttachment>) =>
         client.chat.postMessage({
           channel: event.channel,
-          // Stay in the thread when the link was posted in one.
+          // Stay in the thread when the link was posted in one, and echo it
+          // to the channel too when the link's own reply was.
           thread_ts: thread,
+          reply_broadcast:
+            thread !== undefined && event.subtype === 'thread_broadcast',
           attachments: [attachment],
           unfurl_links: false,
           unfurl_media: false,

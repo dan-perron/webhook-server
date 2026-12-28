@@ -107,11 +107,13 @@ async function xrpcPost(
 ): Promise<Record<string, unknown>> {
   const response = await fetch(`${service}/xrpc/${method}`, {
     method: 'POST',
+    // A procedure without input (refreshSession) must have no body at all:
+    // the PDS rejects even `{}`.
     headers: {
-      'Content-Type': 'application/json',
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
     },
-    body: JSON.stringify(body ?? {}),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 
   if (!response.ok) {
@@ -140,7 +142,7 @@ async function login(): Promise<SessionTokens> {
 async function refresh(refreshJwt: string): Promise<SessionTokens> {
   const result = await xrpcPost(
     'com.atproto.server.refreshSession',
-    {},
+    undefined,
     refreshJwt
   );
   const tokens: SessionTokens = {
