@@ -30,3 +30,6 @@ export const managers: Record<number, Manager> = {
 // never eligible.
 export const ccSeats = [2, 3, 7];
 export const ccAlternates = [5, 4, 6, 9, 11, 8, 10, 12];
+
+// Lineup slots whose points do not count.
+export const BENCH = ['BN', 'IR'];

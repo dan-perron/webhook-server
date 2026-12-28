@@ -2,7 +2,7 @@ import type { GenericMessageEvent, SlashCommand } from '@slack/bolt';
 import { subtype } from '@slack/bolt';
 import axios from 'axios';
 import config from 'config';
-import type { AIClient } from '../clients/ai/AIClient.js';
+import type { AIClient, ChatMessage } from '../clients/ai/AIClient.js';
 import { GoogleAI } from '../clients/ai/googleAI.js';
 import { OpenAI } from '../clients/ai/openai.js';
 import * as fantasy from '../clients/fantasy.js';
@@ -21,7 +21,18 @@ import {
   sendMessage,
   sendEphemeralMessage,
 } from '../clients/slack.js';
+import {
+  basePrompt,
+  cabinPrompt,
+  getGenericPrompt,
+  getOotpChatPrompt,
+  getPowerRankingsPrompt,
+  getSportsPrompt,
+  politicsPrompt,
+  specialistPrompt,
+} from '../consts/prompts.js';
 import { isAuthorizedUser } from '../consts/slack.js';
+import { splitMessage, toSlackText } from '../utils/slackText.js';
 import { getBotMessage, getPowerRankings, teams } from './ootpFileManager.js';
 import {
   resumeSimulationPause,
@@ -483,44 +494,69 @@ app.message(/.*who.?se? turn is it.*/i, async ({ message, say }) => {
   }
 });
 
-export async function getText(channel, input, reminders) {
-  if (config.get('ai.client') === 'openai') {
-    const openai = new OpenAI();
-    return getTextInternal(openai, channel, input, reminders);
-  } else if (config.get('ai.client') === 'google') {
-    const googleai = new GoogleAI();
-    return getTextInternal(googleai, channel, input, reminders);
+function getAiClient(): AIClient {
+  const client = config.get('ai.client');
+  switch (client) {
+    case 'openai':
+      return new OpenAI();
+    case 'google':
+      return new GoogleAI();
+    default:
+      throw new Error('no ai client configured: ' + client);
   }
-  throw new Error('no ai client configured: ' + config.get('ai.client'));
 }
 
-async function getTextInternal(aiClient: AIClient, channel, input, reminders) {
+const POWER_RANKINGS_REQUEST =
+  /\b(generate|create|write|make)\b.*\bpower rankings\b/i;
+// Fourteen paragraphs take much longer to write than a normal reply.
+const POWER_RANKINGS_TIMEOUT_MS = 90 * 1000;
+
+async function getSportsText(input: ChatMessage[]): Promise<string> {
+  const data = await fantasy.getLeagueData().catch((error) => {
+    slackLogger.error('Could not load the fantasy league data', {
+      error: error.message,
+    });
+    return null;
+  });
+  if (!POWER_RANKINGS_REQUEST.test(input.at(-1).content)) {
+    return getAiClient().chat({
+      input,
+      systemPrompt: basePrompt + getSportsPrompt({ data }),
+    });
+  }
+  if (!data) {
+    return 'I can’t load our league from Yahoo right now, so no power rankings. Try again in a bit.';
+  }
+  return getAiClient().chat({
+    input,
+    systemPrompt: basePrompt + getPowerRankingsPrompt({ data }),
+    timeoutMs: POWER_RANKINGS_TIMEOUT_MS,
+  });
+}
+
+export async function getText(
+  channel: string,
+  input: ChatMessage[],
+  reminders: string
+): Promise<string> {
+  const chat = (prompt: string) =>
+    getAiClient().chat({ input, systemPrompt: basePrompt + prompt });
   switch (channel) {
     case channelMap.cabin:
-      return aiClient.cabinChat({ input });
+      return chat(cabinPrompt);
     case channelMap.ootpHighlights: {
       const [turnInfo, powerRankings] = await Promise.all([
         getBotMessage(),
         getPowerRankings(),
       ]);
-      return aiClient.ootpChat({ turnInfo, input, powerRankings, reminders });
+      return chat(getOotpChatPrompt({ turnInfo, powerRankings, reminders }));
     }
     case channelMap.specialist:
-      return aiClient.specialistChat({ input });
+      return chat(specialistPrompt);
     case channelMap.politics:
-      return aiClient.politicsChat({ input });
-    case channelMap.sports: {
-      const data = await fantasy.getLeagueData().catch((error) => {
-        slackLogger.error('Could not load the fantasy league data', {
-          error: error.message,
-        });
-        return null;
-      });
-      if (data && input[0].content.includes('generate power rankings')) {
-        return aiClient.generatePowerRankings({ input, data });
-      }
-      return aiClient.sportsChat({ input, data });
-    }
+      return chat(politicsPrompt);
+    case channelMap.sports:
+      return getSportsText(input);
     case channelMap.test: {
       // Allow a user in the text channel to specify a different channel to interpret this as.
       const lines = input[0].content.split('\n');
@@ -530,10 +566,10 @@ async function getTextInternal(aiClient: AIClient, channel, input, reminders) {
         input[0].content = lines.join('\n');
         return getText(channel, input, reminders);
       }
-      return aiClient.testChat({ input });
+      return chat('');
     }
     default:
-      return aiClient.genericChat({ input, reminders });
+      return chat(getGenericPrompt({ reminders }));
   }
 }
 
@@ -628,7 +664,7 @@ async function handleAppMention({ event, say }) {
     return;
   }
 
-  const input = [];
+  const input: ChatMessage[] = [];
   const { messages } = await app.client.conversations.replies({
     channel: event.channel,
     ts: event.thread_ts || event.ts,
@@ -671,8 +707,9 @@ async function handleAppMention({ event, say }) {
     channel: event.channel,
     responseLength: text.length,
   });
-  await say({ text, thread_ts: event.thread_ts || event.ts });
-  return;
+  for (const part of splitMessage(toSlackText(text))) {
+    await say({ text: part, thread_ts: event.thread_ts || event.ts });
+  }
 }
 
 app.event('app_mention', async ({ event, say }) => {

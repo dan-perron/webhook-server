@@ -82,6 +82,9 @@ All entry points are imported in `src/app.ts` so they initialize when the server
 
 - `src/clients/fantasy.ts`: loads standings, scores and lineups from the Yahoo API for the sports prompt. Set `yahoo.leagueKey` in `config/local.cjs` each season.
 - `src/utils/fantasyBracket.ts`: builds the playoffs. Yahoo's consolation matchups are wrong for this league, which plays all of seeds 7-14 plus every placement game.
+- `src/clients/nflSchedule.ts`: which NFL games are over, from ESPN, because Yahoo shows 0 for a player who has not played yet.
+- `src/utils/slackText.ts`: turns the model's Markdown into Slack's format and splits long replies.
+- Power rankings: "generate power rankings" in the sports channel.
 - `src/consts/fantasy.ts`: managers by Yahoo team ID, and the Competition Committee seat and alternate order.
 - `yahooFantasyCache` in Mongo: live data for 1 minute, last week's scores for 6 hours, older weeks permanently. Delete a week's entry to reload it.
 
