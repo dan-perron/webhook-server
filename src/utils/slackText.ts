@@ -27,6 +27,12 @@ function convert(text: string): string {
         /\*\*(\S(?:.*?\S)?)\*\*/g,
         (_, bold) => `*${bold.replace(/\*/g, '')}*`
       )
+      // The same for a numbered heading already in Slack's format, such as
+      // "*3. *Team* (Joe, 7-7)*".
+      .replace(
+        /^\*(\d+\. .*)\*$/gm,
+        (_, heading) => `*${heading.replace(/\*/g, '')}*`
+      )
       .replace(/~~(\S(?:.*?\S)?)~~/g, '~$1~')
       .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<$2|$1>')
       .replace(/\n{3,}/g, '\n\n')
