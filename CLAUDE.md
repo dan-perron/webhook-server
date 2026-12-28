@@ -78,6 +78,13 @@ All entry points are imported in `src/app.ts` so they initialize when the server
 - Channel-specific prompts configured in `src/consts/prompts.ts`
 - AI client selection controlled by `config.ai.client` setting
 
+### Fantasy Football
+
+- `src/clients/fantasy.ts`: loads standings, scores and lineups from the Yahoo API for the sports prompt. Set `yahoo.leagueKey` in `config/local.cjs` each season.
+- `src/utils/fantasyBracket.ts`: builds the playoffs. Yahoo's consolation matchups are wrong for this league, which plays all of seeds 7-14 plus every placement game.
+- `src/consts/fantasy.ts`: managers by Yahoo team ID, and the Competition Committee seat and alternate order.
+- `yahooFantasyCache` in Mongo: live data for 1 minute, last week's scores for 6 hours, older weeks permanently. Delete a week's entry to reload it.
+
 ### Simulation Flow
 
 1. Users upload team files to `/ootp/game/team_uploads/`

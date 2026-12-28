@@ -510,8 +510,13 @@ async function getTextInternal(aiClient: AIClient, channel, input, reminders) {
     case channelMap.politics:
       return aiClient.politicsChat({ input });
     case channelMap.sports: {
-      const data = await fantasy.getLeagueData();
-      if (input[0].content.includes('generate power rankings')) {
+      const data = await fantasy.getLeagueData().catch((error) => {
+        slackLogger.error('Could not load the fantasy league data', {
+          error: error.message,
+        });
+        return null;
+      });
+      if (data && input[0].content.includes('generate power rankings')) {
         return aiClient.generatePowerRankings({ input, data });
       }
       return aiClient.sportsChat({ input, data });

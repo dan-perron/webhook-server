@@ -9,9 +9,9 @@ import {
   basePrompt,
   cabinPrompt,
   getOotpChatPrompt,
+  getSportsPrompt,
   politicsPrompt,
   specialistPrompt,
-  sportsPrompt,
 } from '../../consts/prompts.js';
 import { aiLogger } from '../../utils/logging/index.js';
 
@@ -97,7 +97,16 @@ export class GoogleAI implements AIClient {
       const result = await Promise.race([chat.sendMessage(text), timeout]);
       const response = await result.response;
       aiLogger.debug('Google AI chat response', { model, response });
-      return response.text();
+      // text() throws if the reply was blocked, but otherwise only returns the
+      // first part, and newer models split their replies.
+      const firstPart = response.text();
+      const parts = response.candidates?.[0]?.content?.parts ?? [];
+      return (
+        parts
+          .filter((part) => !(part as { thought?: boolean }).thought)
+          .map((part) => part.text ?? '')
+          .join('') || firstPart
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -125,7 +134,7 @@ export class GoogleAI implements AIClient {
   }
 
   sportsChat({ input, data }) {
-    const systemPrompt = basePrompt + sportsPrompt + JSON.stringify(data);
+    const systemPrompt = basePrompt + getSportsPrompt({ data });
     return this.chat({ input, systemPrompt });
   }
 

@@ -5,9 +5,9 @@ import {
   cabinPrompt,
   getOotpChatPrompt,
   getPowerRankingsPrompt,
+  getSportsPrompt,
   politicsPrompt,
   specialistPrompt,
-  sportsPrompt,
 } from '../../consts/prompts.js';
 import type { AIClient } from './AIClient.js';
 import { aiLogger } from '../../utils/logging/index.js';
@@ -39,8 +39,8 @@ export class OpenAI implements AIClient {
     return this.getResponse({ input, systemPrompt });
   }
 
-  sportsChat({ input }) {
-    const systemPrompt = basePrompt + sportsPrompt;
+  sportsChat({ input, data }) {
+    const systemPrompt = basePrompt + getSportsPrompt({ data });
     return this.getResponse({ input, systemPrompt });
   }
 
