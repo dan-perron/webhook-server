@@ -36,7 +36,10 @@ const config = {
   },
   googleai: {
     key: null,
-    model: 'gemini-2.0-flash',
+    model: 'gemini-3.8-flash',
+    // Tried once when the main model errors or takes longer than timeoutMs.
+    fallbackModel: 'gemini-3.5-flash-lite',
+    timeoutMs: 30 * 1000,
   },
   mongodb: {
     connectionString: process.env.MONGODB_CONNSTRING,

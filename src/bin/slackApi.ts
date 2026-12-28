@@ -599,7 +599,7 @@ app.message(subtype('file_share'), async ({ event, message, say, client }) => {
   }
 });
 
-app.event('app_mention', async ({ event, say }) => {
+async function handleAppMention({ event, say }) {
   slackLogger.debug('App mention received', {
     channel: event.channel,
     user: event.user,
@@ -668,4 +668,18 @@ app.event('app_mention', async ({ event, say }) => {
   });
   await say({ text, thread_ts: event.thread_ts || event.ts });
   return;
+}
+
+app.event('app_mention', async ({ event, say }) => {
+  try {
+    await handleAppMention({ event, say });
+  } catch (error) {
+    await sendMessage(
+      event.channel,
+      'Sorry, something broke and I couldn’t answer that. Try again in a bit.',
+      { thread_ts: event.thread_ts || event.ts }
+    );
+    // Rethrow so app.error logs it.
+    throw error;
+  }
 });
