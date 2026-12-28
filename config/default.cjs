@@ -46,8 +46,6 @@ const config = {
   },
   openai: {
     key: null,
-    useComplete: false,
-    returnImages: false,
     model: 'gpt-4-1106-preview',
   },
   slack: {

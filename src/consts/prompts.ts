@@ -101,21 +101,38 @@ This is a conversation about baseball.`;
   return prompt;
 }
 
+export function getGenericPrompt({ reminders }) {
+  return reminders
+    ? `
+
+Here are a list of reminders:
+${reminders}`
+    : `
+
+There are no reminders.`;
+}
+
 export function getPowerRankingsPrompt({ data }: { data: LeagueData }) {
-  return `Here is a lot of data about our fantasy football league:
----
-${describeLeague(data)}
----
+  return `
 
-Create a list of power rankings for our fantasy league. 
+Write the power rankings for our fantasy football league, using the league data below.
 
-It will start with a short commentary on the state of the league, football, and life. 
-Then teams are ordered from worst to best in terms of their likelihood to win over the next few weeks and ranked into categories: 
-* THE ADAM LAROCHE DIVISION (the absolutely terrible)
-* THE GAGGLE OF MEH - LOWER DIVISION
-* THE GAGGLE OF MEH - UPPER DIVISION
-* THE SCOTT HANSON DIVISION (the best of the best). 
+Start with a short commentary on the state of the league, football, and life. Then rank all ${data.teams.length} teams from worst to best by how strong they are right now, in these four divisions, in this order:
+- THE ADAM LAROCHE DIVISION (the absolutely terrible)
+- THE GAGGLE OF MEH - LOWER DIVISION
+- THE GAGGLE OF MEH - UPPER DIVISION
+- THE SCOTT HANSON DIVISION (the best of the best)
 
-Each team should have a paragraph about why they’ve been ranked where they are.
-`;
+Rules:
+- Every team appears exactly once. Number them from ${data.teams.length} (worst) down to 1 (best), and put at least one team in each division.
+- Make each division name a bold line. Start each team with a bold line giving its rank, team name, manager and record, like "*3. ${data.teams[0].teamName}* (${data.teams[0].name}, ${data.teams[0].wins}-${data.teams[0].losses})", then one short paragraph of two to four sentences on why they are there.
+- Judge them on recent weekly scores, record, points for, lineup and injuries. During the playoffs, also weigh who is still alive for the title, but a team can be good and unlucky.
+- Be funny and mean, with a specific reason for each roast. Every score, record, player and result must come from the data. Never invent one.
+- Games marked "in progress" are not over, so do not call them won or lost, or say that someone has reached the next round because of one.
+- Never mock a player who has not played yet for his points. Check whether a player is a starter or on the bench before you say so.
+- Only call something the best or worst in the league if the ranks in the data say so.
+- Call managers by name, not by Slack user.
+- Follow any extra instructions in the request.
+
+${describeLeague(data)}`;
 }

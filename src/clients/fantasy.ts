@@ -2,7 +2,9 @@ import config from 'config';
 import YahooFantasy from 'yahoo-fantasy';
 
 import { cached, insertTokens, getLatestTokens } from './mongo/index.js';
-import { managers } from '../consts/fantasy.js';
+import { getGameStates } from './nflSchedule.js';
+import type { GameState } from './nflSchedule.js';
+import { BENCH, managers } from '../consts/fantasy.js';
 import { buildBracket } from '../utils/fantasyBracket.js';
 import type { Bracket, PlayoffWeek } from '../utils/fantasyBracket.js';
 import { createLogger } from '../utils/logging/index.js';
@@ -11,7 +13,6 @@ const fantasyLogger = createLogger('fantasy');
 const leagueKey: string = config.get('yahoo.leagueKey');
 const API_ROOT = 'https://fantasysports.yahooapis.com/fantasy/v2/';
 const REQUEST_TIMEOUT_MS = 10 * 1000;
-const BENCH = ['BN', 'IR'];
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -98,6 +99,8 @@ export interface Player {
   nflTeam: string;
   points: number;
   injury?: string;
+  // Missing if the schedule could not be loaded.
+  game?: GameState | 'bye';
 }
 
 export interface Team {
@@ -120,6 +123,8 @@ export interface LeagueData {
   finished: boolean;
   teams: Team[];
   matchups: { teams: { name: string; points: number }[]; final: boolean }[];
+  // Points by manager name for each week so far. Week 1 is first.
+  weeklyScores: Record<string, number>[];
   bracket: Bracket | null;
 }
 
@@ -172,21 +177,22 @@ async function fetchWeekScores(
   return Object.fromEntries(scores);
 }
 
-async function getWeekScores(teams: Team[], week: number, currentWeek: number) {
+async function getPastWeekScores(
+  teams: Team[],
+  week: number,
+  currentWeek: number
+): Promise<Record<string, number>> {
   const load = () =>
     fetchWeekScores(
       teams.map((team) => team.id),
       week
     );
   const ttl = week === currentWeek - 1 ? LAST_WEEK_TTL_MS : null;
-  const points =
-    week < currentWeek
-      ? await cached(
-          `${leagueKey}:scores:${week}:${ttl ? 'recent' : 'settled'}`,
-          ttl,
-          load
-        )
-      : await load();
+  const points = await cached(
+    `${leagueKey}:scores:${week}:${ttl ? 'recent' : 'settled'}`,
+    ttl,
+    load
+  );
   return Object.fromEntries(teams.map(({ id, name }) => [name, points[id]]));
 }
 
@@ -197,22 +203,20 @@ function getPlayoffStartWeek(): Promise<number> {
   });
 }
 
-async function getBracket(
+function getBracket(
   teams: Team[],
+  weeklyScores: LeagueData['weeklyScores'],
   startWeek: number,
-  currentWeek: number,
-  currentFinal: boolean
-): Promise<Bracket> {
-  const weeks = await Promise.all(
-    [0, 1, 2].map(async (round): Promise<PlayoffWeek> => {
-      const week = startWeek + round;
-      if (week > currentWeek) return { scores: null, final: false };
-      return {
-        scores: await getWeekScores(teams, week, currentWeek),
-        final: week < currentWeek || currentFinal,
-      };
-    })
-  );
+  weekFinal: boolean
+): Bracket {
+  const currentWeek = weeklyScores.length;
+  const weeks = [0, 1, 2].map((round): PlayoffWeek => {
+    const week = startWeek + round;
+    return {
+      scores: weeklyScores[week - 1] ?? null,
+      final: week < currentWeek || (week === currentWeek && weekFinal),
+    };
+  });
   return buildBracket(
     teams.map((team) => team.name),
     weeks as [PlayoffWeek, PlayoffWeek, PlayoffWeek],
@@ -254,6 +258,12 @@ async function fetchLeagueData(): Promise<LeagueData> {
       };
     })
   );
+  const gameStates = await getGameStates(info.season, week);
+  if (gameStates) {
+    for (const player of teams.flatMap((team) => team.roster)) {
+      player.game = gameStates[player.nflTeam.toUpperCase()] ?? 'bye';
+    }
+  }
   // Yahoo leaves the bottom two unseeded.
   teams.sort(
     (a, b) =>
@@ -276,9 +286,19 @@ async function fetchLeagueData(): Promise<LeagueData> {
 
   const weekFinal =
     finished || (matchups.length > 0 && matchups.every((m) => m.final));
+  const weeklyScores = [
+    ...(await Promise.all(
+      Array.from({ length: week - 1 }, (_, index) =>
+        getPastWeekScores(teams, index + 1, week)
+      )
+    )),
+    Object.fromEntries(
+      teams.map(({ name, roster }) => [name, starterPoints(roster)])
+    ),
+  ];
   const bracket =
     week >= startWeek
-      ? await getBracket(teams, startWeek, week, weekFinal)
+      ? getBracket(teams, weeklyScores, startWeek, weekFinal)
       : null;
 
   return {
@@ -288,6 +308,7 @@ async function fetchLeagueData(): Promise<LeagueData> {
     finished,
     teams,
     matchups,
+    weeklyScores,
     bracket,
   };
 }

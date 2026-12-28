@@ -1,19 +1,14 @@
+import { setTimeout } from 'node:timers/promises';
 import config from 'config';
 import {
   GoogleGenerativeAI,
   HarmBlockThreshold,
   HarmCategory,
 } from '@google/generative-ai';
-import type { AIClient } from './AIClient.js';
-import {
-  basePrompt,
-  cabinPrompt,
-  getOotpChatPrompt,
-  getSportsPrompt,
-  politicsPrompt,
-  specialistPrompt,
-} from '../../consts/prompts.js';
+import type { AIClient, ChatRequest } from './AIClient.js';
 import { aiLogger } from '../../utils/logging/index.js';
+
+const RETRY_DELAY_MS = 3000;
 
 export class GoogleAI implements AIClient {
   genAI = new GoogleGenerativeAI(config.get('googleai.key'));
@@ -39,7 +34,11 @@ export class GoogleAI implements AIClient {
     ];
   }
 
-  async chat({ input, systemPrompt }) {
+  async chat({
+    input,
+    systemPrompt,
+    timeoutMs = config.get('googleai.timeoutMs'),
+  }: ChatRequest): Promise<string> {
     const messages = [
       { role: 'user', parts: systemPrompt },
       { role: 'model', parts: 'okay' },
@@ -63,21 +62,32 @@ export class GoogleAI implements AIClient {
     const lastMessage = messages.pop();
     const model: string = config.get('googleai.model');
     const fallbackModel: string = config.get('googleai.fallbackModel');
-    try {
-      return await this.send(model, messages, lastMessage.parts);
-    } catch (error) {
-      if (!fallbackModel || fallbackModel === model) throw error;
-      aiLogger.warn('Google AI model failed, trying the fallback', {
-        model,
-        fallbackModel,
-        error: error.message,
-      });
-      return this.send(fallbackModel, messages, lastMessage.parts);
+    // The fallback gets a second chance, because "high demand" errors are common
+    // and usually pass quickly.
+    const attempts = [model, fallbackModel, fallbackModel].filter(Boolean);
+    for (const [index, attempt] of attempts.entries()) {
+      try {
+        return await this.send(attempt, messages, lastMessage.parts, timeoutMs);
+      } catch (error) {
+        const next = attempts[index + 1];
+        const retryable = next !== attempt || error.message.includes('[503 ');
+        if (!next || !retryable) throw error;
+        aiLogger.warn('Google AI model failed, trying again', {
+          model: attempt,
+          next,
+          error: error.message,
+        });
+        if (next === attempt) await setTimeout(RETRY_DELAY_MS);
+      }
     }
   }
 
-  private async send(model: string, history, text: string): Promise<string> {
-    const timeoutMs: number = config.get('googleai.timeoutMs');
+  private async send(
+    model: string,
+    history,
+    text: string,
+    timeoutMs: number
+  ): Promise<string> {
     const chat = this.genAI.getGenerativeModel({ model }).startChat({
       // The SDK appends to the array it is given.
       history: [...history],
@@ -88,7 +98,7 @@ export class GoogleAI implements AIClient {
     // An overloaded model can hang instead of returning an error.
     let timer: NodeJS.Timeout;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
+      timer = globalThis.setTimeout(
         () => reject(new Error(`${model} timed out after ${timeoutMs}ms`)),
         timeoutMs
       );
@@ -101,63 +111,15 @@ export class GoogleAI implements AIClient {
       // first part, and newer models split their replies.
       const firstPart = response.text();
       const parts = response.candidates?.[0]?.content?.parts ?? [];
-      return (
+      const reply =
         parts
           .filter((part) => !(part as { thought?: boolean }).thought)
           .map((part) => part.text ?? '')
-          .join('') || firstPart
-      );
+          .join('') || firstPart;
+      if (!reply.trim()) throw new Error(`${model} returned an empty reply`);
+      return reply;
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  cabinChat({ input }) {
-    const systemPrompt = basePrompt + cabinPrompt;
-    return this.chat({ input, systemPrompt });
-  }
-
-  ootpChat({ turnInfo, input, powerRankings, reminders }) {
-    const systemPrompt =
-      basePrompt + getOotpChatPrompt({ turnInfo, powerRankings, reminders });
-    return this.chat({ input, systemPrompt });
-  }
-
-  politicsChat({ input }) {
-    const systemPrompt = basePrompt + politicsPrompt;
-    return this.chat({ input, systemPrompt });
-  }
-
-  specialistChat({ input }) {
-    const systemPrompt = basePrompt + specialistPrompt;
-    return this.chat({ input, systemPrompt });
-  }
-
-  sportsChat({ input, data }) {
-    const systemPrompt = basePrompt + getSportsPrompt({ data });
-    return this.chat({ input, systemPrompt });
-  }
-
-  generatePowerRankings() {
-    return Promise.resolve('');
-  }
-
-  testChat({ input }) {
-    return this.chat({ input, systemPrompt: basePrompt });
-  }
-
-  genericChat({ input, reminders }) {
-    let systemPrompt = basePrompt;
-    if (reminders) {
-      systemPrompt += `
-
-Here are a list of reminders:
-${reminders}`;
-    } else {
-      systemPrompt += `
-
-There are no reminders.`;
-    }
-    return this.chat({ input, systemPrompt });
   }
 }
